@@ -1,0 +1,74 @@
+# Cloud Build — build & deploy ESATIC Absences to Cloud Run
+# Trigger: push to main branch
+substitutions:
+  _REGION:    europe-west1
+  _PROJECT:    esatic-gestion-des-absences
+  _DB_INSTANCE: esatic-db
+
+steps:
+  # 1. Build backend image
+  - name: 'gcr.io/cloud-builders/docker'
+    args:
+      - build
+      - -t
+      - gcr.io/$_PROJECT/esatic-backend:$COMMIT_SHA
+      - -t
+      - gcr.io/$_PROJECT/esatic-backend:latest
+      - ./backend
+    id: build-backend
+
+  # 2. Build frontend image
+  - name: 'gcr.io/cloud-builders/docker'
+    args:
+      - build
+      - -t
+      - gcr.io/$_PROJECT/esatic-frontend:$COMMIT_SHA
+      - -t
+      - gcr.io/$_PROJECT/esatic-frontend:latest
+      - ./frontend
+    id: build-frontend
+
+  # 3. Push images
+  - name: 'gcr.io/cloud-builders/docker'
+    args: [push, gcr.io/$_PROJECT/esatic-backend, '--all-tags']
+  - name: 'gcr.io/cloud-builders/docker'
+    args: [push, gcr.io/$_PROJECT/esatic-frontend, '--all-tags']
+
+  # 4. Deploy backend to Cloud Run
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - esatic-backend
+      - --image=gcr.io/$_PROJECT/esatic-backend:$COMMIT_SHA
+      - --region=$_REGION
+      - --platform=managed
+      - --allow-unauthenticated
+      - --add-cloudsql-instances=$_PROJECT:$_REGION:$_DB_INSTANCE
+      - --set-env-vars=FLASK_ENV=production
+      - --set-secrets=DATABASE_URL=esatic-db-url:latest,SECRET_KEY=esatic-secret:latest,JWT_SECRET_KEY=esatic-jwt:latest
+      - --memory=512Mi
+      - --min-instances=0
+      - --max-instances=5
+    id: deploy-backend
+
+  # 5. Deploy frontend to Cloud Run
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - esatic-frontend
+      - --image=gcr.io/$_PROJECT/esatic-frontend:$COMMIT_SHA
+      - --region=$_REGION
+      - --platform=managed
+      - --allow-unauthenticated
+      - --memory=256Mi
+      - --min-instances=0
+      - --max-instances=3
+    id: deploy-frontend
+
+images:
+  - gcr.io/$_PROJECT/esatic-backend
+  - gcr.io/$_PROJECT/esatic-frontend
